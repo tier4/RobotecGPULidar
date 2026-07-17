@@ -3,6 +3,10 @@
 
 #include <random>
 
+#if RGL_BUILD_ROS2_EXTENSION
+#include <rgl/api/extensions/ros2.h>
+#endif
+
 
 class RadarTrackObjectsNodeTest : public RGLTest
 {};
@@ -402,3 +406,168 @@ TEST_F(RadarTrackObjectsNodeTest, tracking_objects_test)
 	}
 }
 #endif
+
+TEST_F(RadarTrackObjectsNodeTest, tracks_survive_zero_detection_frames)
+{
+	// Tracker with short prediction window so the lost transition is testable.
+	constexpr float maxPredictionTimeFrame = 200.0f; // ms
+	constexpr uint64_t frameTimeNs = 100'000'000;    // 100 ms
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 1.0f,
+	                                                       maxPredictionTimeFrame, 0.01f));
+
+	rgl_node_t compactNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_compact_by_field(&compactNode, IS_HIT_I32));
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(compactNode, trackObjectsNode));
+
+	// Required fields + IS_HIT_I32 so that compact can drop everything in the "empty" frame.
+	std::vector<rgl_field_t> pointFields =
+	    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+	pointFields.push_back(IS_HIT_I32);
+
+	constexpr size_t detectionsCount = 10;
+	auto makeFrame = [&](int32_t isHit) {
+		TestPointCloud pointCloud(pointFields, detectionsCount);
+		generateDetectionCluster(Vec3f{10.0f, 0.0f, 0.0f}, Vec3f{1.0f}, detectionsCount, /*clusterId=*/1, pointCloud);
+		pointCloud.setFieldValues<IS_HIT_I32>(std::vector<Field<IS_HIT_I32>::type>(detectionsCount, isHit));
+		return pointCloud;
+	};
+
+	auto trackObjectsNodePtr = Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode);
+	uint64_t time = 0;
+
+	// Frame 1: detections present -> one tracked object.
+	{
+		TestPointCloud frame = makeFrame(1);
+		const auto usePointsNode = frame.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, compactNode));
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, time));
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		// rgl_graph_run() is asynchronous; remove_child() forces a full graph sync (see Node::removeChild),
+		// so it must happen before inspecting trackObjectsNode's internal state below.
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, compactNode));
+		ASSERT_EQ(trackObjectsNodePtr->getObjectStates().size(), 1);
+	}
+
+	// Frame 2: zero detections while a track exists -> must NOT crash; object becomes Predicted.
+	{
+		TestPointCloud frame = makeFrame(0);
+		const auto usePointsNode = frame.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, compactNode));
+		time += frameTimeNs;
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, time));
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		{
+			// rgl_graph_run() is asynchronous; synchronize trackObjectsNode before inspecting its
+			// internal state below (usePointsNode/compactNode stay attached for the frames that follow).
+			int32_t syncCount = -1, syncSize = -1;
+			ASSERT_RGL_SUCCESS(rgl_graph_get_result_size(trackObjectsNode, XYZ_VEC3_F32, &syncCount, &syncSize));
+		}
+		const auto& states = trackObjectsNodePtr->getObjectStates();
+		ASSERT_EQ(states.size(), 1);
+		ASSERT_EQ(states.front().objectStatus, RadarTrackObjectsNode::ObjectStatus::Predicted);
+
+		// Frame 3..N: keep zero detections past maxPredictionTimeFrame -> object is lost, publish continues.
+		for (int i = 0; i < 3; ++i) {
+			time += frameTimeNs;
+			ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, time));
+			ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		}
+
+		// Output is still queryable (empty) - publish continuity. This also synchronizes trackObjectsNode
+		// before inspecting its internal state below (rgl_graph_run() is asynchronous).
+		int32_t count = -1, size = -1;
+		ASSERT_RGL_SUCCESS(rgl_graph_get_result_size(trackObjectsNode, XYZ_VEC3_F32, &count, &size));
+		ASSERT_EQ(count, 0);
+		ASSERT_TRUE(trackObjectsNodePtr->getObjectStates().empty());
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, compactNode));
+	}
+}
+
+// Frame with detections -> zero -> detections again: tracking resumes with a new object.
+TEST_F(RadarTrackObjectsNodeTest, tracking_resumes_after_zero_detection_frame)
+{
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 1.0f, 200.0f, 0.01f));
+	rgl_node_t compactNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_compact_by_field(&compactNode, IS_HIT_I32));
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(compactNode, trackObjectsNode));
+
+	std::vector<rgl_field_t> pointFields =
+	    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+	pointFields.push_back(IS_HIT_I32);
+	constexpr size_t detectionsCount = 10;
+
+	auto runFrame = [&](int32_t isHit, uint64_t timeNs) {
+		TestPointCloud pointCloud(pointFields, detectionsCount);
+		generateDetectionCluster(Vec3f{10.0f, 0.0f, 0.0f}, Vec3f{1.0f}, detectionsCount, 1, pointCloud);
+		pointCloud.setFieldValues<IS_HIT_I32>(std::vector<Field<IS_HIT_I32>::type>(detectionsCount, isHit));
+		const auto usePointsNode = pointCloud.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, compactNode));
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, timeNs));
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, compactNode));
+	};
+
+	runFrame(1, 0);            // establish track
+	runFrame(0, 100'000'000);  // zero detections
+	runFrame(1, 200'000'000);  // detections return
+	auto trackObjectsNodePtr = Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode);
+	ASSERT_GE(trackObjectsNodePtr->getObjectStates().size(), 1);
+}
+
+#if RGL_BUILD_ROS2_EXTENSION
+// Publish-continuity: exercise the REAL ROS2 RadarTracks publisher across the zero-detection
+// sequence. rgl_graph_run must succeed on EVERY frame, including after all tracks are lost.
+// Requires the ROS2-extension build (same as Task 3). Modeled on Ros2PublishRadarScanNodeTest.
+TEST_F(RadarTrackObjectsNodeTest, publish_ros2_radartracks_survives_zero_detections)
+{
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 1.0f, 200.0f, 0.01f));
+	rgl_node_t compactNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_compact_by_field(&compactNode, IS_HIT_I32));
+
+	// Identity change-of-basis (row-major 3x4).
+	rgl_mat3x4f identity;
+	for (int r = 0; r < 3; ++r) {
+		for (int c = 0; c < 4; ++c) {
+			identity.value[r][c] = (r == c) ? 1.0f : 0.0f;
+		}
+	}
+	rgl_node_t publishNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_publish_ros2_radartracks(
+	    &publishNode, "test_radar_tracks", "world",
+	    QOS_POLICY_RELIABILITY_BEST_EFFORT, QOS_POLICY_DURABILITY_VOLATILE, QOS_POLICY_HISTORY_KEEP_LAST, 1,
+	    &identity));
+
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(compactNode, trackObjectsNode));
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(trackObjectsNode, publishNode));
+
+	std::vector<rgl_field_t> pointFields =
+	    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+	pointFields.push_back(IS_HIT_I32);
+	constexpr size_t detectionsCount = 10;
+	constexpr uint64_t frameTimeNs = 100'000'000;
+	uint64_t time = 0;
+
+	auto runFrame = [&](int32_t isHit) {
+		TestPointCloud pointCloud(pointFields, detectionsCount);
+		generateDetectionCluster(Vec3f{10.0f, 0.0f, 0.0f}, Vec3f{1.0f}, detectionsCount, 1, pointCloud);
+		pointCloud.setFieldValues<IS_HIT_I32>(std::vector<Field<IS_HIT_I32>::type>(detectionsCount, isHit));
+		const auto usePointsNode = pointCloud.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, compactNode));
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, time));
+		// The publisher node runs as part of the graph; it must not throw on any frame.
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, compactNode));
+		time += frameTimeNs;
+	};
+
+	runFrame(1);                 // establish a track -> publish one track
+	for (int i = 0; i < 5; ++i) {
+		runFrame(0);             // zero detections past prediction window -> track lost -> publish empty
+	}
+	// Every frame (incl. after all tracks were lost) ran the publisher without error.
+	ASSERT_TRUE(Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getObjectStates().empty());
+}
+#endif // RGL_BUILD_ROS2_EXTENSION

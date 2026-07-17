@@ -167,23 +167,25 @@ void RadarTrackObjectsNode::enqueueExecImpl()
 	for (auto objectStateIt = objectStates.begin(); objectStateIt != objectStates.end();) {
 		auto& objectState = *objectStateIt;
 		const auto predictedPosition = predictObjectPosition(objectState, deltaTime);
-		const auto closestObjectIt = std::min_element(
-		    newObjectBounds.cbegin(), newObjectBounds.cend(), [&](const auto& a, const auto& b) {
-			    return (a.position - predictedPosition).lengthSquared() < (b.position - predictedPosition).lengthSquared();
-		    });
+		if (!newObjectBounds.empty()) {
+			const auto closestObjectIt = std::min_element(
+			    newObjectBounds.cbegin(), newObjectBounds.cend(), [&](const auto& a, const auto& b) {
+				    return (a.position - predictedPosition).lengthSquared() < (b.position - predictedPosition).lengthSquared();
+			    });
 
-		// There is a newly detected object (current frame) that matches the predicted position of one of objects from previous frame.
-		// Update object from previous frame to newly detected object position and remove this positions for next checkouts.
-		if (const auto& closestObject = *closestObjectIt;
-		    (predictedPosition - closestObject.position).length() < maxMatchingDistance) {
-			updateObjectState(objectState, closestObject.position, closestObject.aabb, ObjectStatus::Measured, currentTime,
-			                  deltaTime, closestObject.absVelocity, closestObject.relVelocity);
-			for (const auto detectionIndex : closestObject.detectionIndices) {
-				detectionStates[detectionIndex].objectId = objectState.id;
+			// There is a newly detected object (current frame) that matches the predicted position of one of objects from previous frame.
+			// Update object from previous frame to newly detected object position and remove this positions for next checkouts.
+			if (const auto& closestObject = *closestObjectIt;
+			    (predictedPosition - closestObject.position).length() < maxMatchingDistance) {
+				updateObjectState(objectState, closestObject.position, closestObject.aabb, ObjectStatus::Measured, currentTime,
+				                  deltaTime, closestObject.absVelocity, closestObject.relVelocity);
+				for (const auto detectionIndex : closestObject.detectionIndices) {
+					detectionStates[detectionIndex].objectId = objectState.id;
+				}
+				newObjectBounds.erase(closestObjectIt);
+				++objectStateIt;
+				continue;
 			}
-			newObjectBounds.erase(closestObjectIt);
-			++objectStateIt;
-			continue;
 		}
 
 		// There is no match for objectState in newly detected object positions. If that object was already detected in previous frame
