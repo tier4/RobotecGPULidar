@@ -1376,6 +1376,48 @@ void TapeCore::tape_node_points_radar_track_objects(const YAML::Node& yamlNode, 
 	state.nodes.insert({nodeId, node});
 }
 
+RGL_API rgl_status_t rgl_node_points_radar_track_objects_configure_axes(rgl_node_t node, const rgl_vec3f* forward_axis,
+                                                                        const rgl_vec3f* left_axis)
+{
+	auto status = rglSafeCall([&]() {
+		RGL_API_LOG("rgl_node_points_radar_track_objects_configure_axes(node={}, forward_axis={}, left_axis={})",
+		            repr(node), repr(forward_axis), repr(left_axis));
+		CHECK_ARG(node != nullptr);
+		CHECK_ARG(forward_axis != nullptr);
+		CHECK_ARG(left_axis != nullptr);
+		const Vec3f forward{forward_axis->value[0], forward_axis->value[1], forward_axis->value[2]};
+		const Vec3f left{left_axis->value[0], left_axis->value[1], left_axis->value[2]};
+		CHECK_ARG(std::abs(forward.length() - 1.0f) < 1e-6f);
+		CHECK_ARG(std::abs(left.length() - 1.0f) < 1e-6f);
+		CHECK_ARG(std::abs(forward.dot(left)) < 1e-6f);
+		// Axis-aligned check: exactly one non-zero component each.
+		auto isAxisAligned = [](const Vec3f& v) {
+			int nonZero = 0;
+			for (int i = 0; i < 3; ++i) {
+				if (std::abs(v[i]) > 1e-6f) {
+					++nonZero;
+				}
+			}
+			return nonZero == 1;
+		};
+		CHECK_ARG(isAxisAligned(forward));
+		CHECK_ARG(isAxisAligned(left));
+		RadarTrackObjectsNode::Ptr trackObjectsNode = Node::validatePtr<RadarTrackObjectsNode>(node);
+		trackObjectsNode->setAxes(forward, left);
+	});
+	TAPE_HOOK(node, forward_axis, left_axis);
+	return status;
+}
+
+void TapeCore::tape_node_points_radar_track_objects_configure_axes(const YAML::Node& yamlNode, PlaybackState& state)
+{
+	auto nodeId = yamlNode[0].as<TapeAPIObjectID>();
+	rgl_node_t node = state.nodes.contains(nodeId) ? state.nodes.at(nodeId) : nullptr;
+	rgl_node_points_radar_track_objects_configure_axes(node, state.getPtr<const rgl_vec3f>(yamlNode[1]),
+	                                                   state.getPtr<const rgl_vec3f>(yamlNode[2]));
+	state.nodes.insert({nodeId, node});
+}
+
 RGL_API rgl_status_t rgl_node_points_radar_set_classes(rgl_node_t node, const int32_t* entity_ids,
                                                        const rgl_radar_object_class_t* object_classes, int32_t count)
 {

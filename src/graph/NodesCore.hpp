@@ -799,6 +799,12 @@ struct RadarTrackObjectsNode : IPointsNodeSingleInput
 
 	void setObjectClasses(const int32_t* entityIds, const rgl_radar_object_class_t* objectClasses, int32_t count);
 
+	void setAxes(const Vec3f& forwardAxis, const Vec3f& leftAxis)
+	{
+		this->forwardAxis = forwardAxis;
+		this->leftAxis = leftAxis;
+	}
+
 	void enqueueExecImpl() override;
 
 	bool hasField(rgl_field_t field) const override { return fieldData.contains(field); }
@@ -841,6 +847,9 @@ private:
 	    500.0f;                        // Maximum time in milliseconds that can pass between two detections of the same object.
 	                                   // In other words, how long object state can be predicted until it will be declared lost.
 	float movementSensitivity = 0.01f; // Max velocity for an object to be qualified as MovementStatus::Stationary.
+
+	Vec3f forwardAxis{0.0f, 0.0f, 1.0f}; // Default preserves legacy Unity-basis behavior.
+	Vec3f leftAxis{-1.0f, 0.0f, 0.0f};
 
 	Mat3x4f lookAtSensorFrameTransform{Mat3x4f::identity()};
 	decltype(Time::zero().asMilliseconds()) currentTime{Time::zero().asMilliseconds()};

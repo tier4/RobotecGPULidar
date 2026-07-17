@@ -1067,7 +1067,9 @@ RGL_API rgl_status_t rgl_node_points_radar_postprocess(rgl_node_t* node, const r
  * Additionally, cloud points have tracked object IDs. Note that for correct calculation and publishing some of object characteristics (e.g. velocity) user has to call
  * rgl_scene_set_time for current scene.
  * The node expects input in world frame to be able to perform prediction properly.
- * Object's orientation, length, and width calculations assume the forward axis is Z and the left axis is -X.
+ * Object's orientation, length, and width calculations use the world-frame forward and left axes, which default to
+ * forward = {0, 0, 1} and left = {-1, 0, 0} (Y-up, e.g. Unity) and can be reconfigured via
+ * rgl_node_points_radar_track_objects_configure_axes (e.g. for Unreal Engine 5 Z-up worlds).
  * Graph input: point cloud, containing additionally RGL_FIELD_DISTANCE_F32, RGL_FIELD_AZIMUTH_F32, RGL_FIELD_ELEVATION_F32, RGL_FIELD_RADIAL_SPEED_F32 and ENTITY_ID_I32.
  * Graph output: point cloud, contains only XYZ_VEC3_F32 for tracked object positions and ENTITY_ID_I32 for their IDs.
  * @param node If (*node) == nullptr, a new Node will be created. Otherwise, (*node) will be modified.
@@ -1083,6 +1085,19 @@ RGL_API rgl_status_t rgl_node_points_radar_track_objects(rgl_node_t* node, float
                                                          float object_azimuth_threshold, float object_elevation_threshold,
                                                          float object_radial_speed_threshold, float max_matching_distance,
                                                          float max_prediction_time_frame, float movement_sensitivity);
+
+/**
+ * Configures the world-frame axes used by RadarTrackObjectsNode to derive object orientation,
+ * length and width. Defaults (when never called): forward = {0, 0, 1}, left = {-1, 0, 0},
+ * matching engines with Y-up world (e.g. Unity). For Unreal Engine 5 (Z-up, X-forward,
+ * left-handed) pass forward = {1, 0, 0}, left = {0, -1, 0}.
+ * Both vectors must be non-zero, mutually orthogonal, axis-aligned unit vectors.
+ * @param node RadarTrackObjectsNode to modify.
+ * @param forward_axis World-frame forward direction (unit, axis-aligned).
+ * @param left_axis World-frame left direction (unit, axis-aligned).
+ */
+RGL_API rgl_status_t rgl_node_points_radar_track_objects_configure_axes(rgl_node_t node, const rgl_vec3f* forward_axis,
+                                                                        const rgl_vec3f* left_axis);
 
 /**
  * Modifies RadarTrackObjectsNode to set entity ids to radar object classes mapping.

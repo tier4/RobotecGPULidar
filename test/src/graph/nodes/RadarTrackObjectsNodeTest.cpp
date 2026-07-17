@@ -7,7 +7,6 @@
 #include <rgl/api/extensions/ros2.h>
 #endif
 
-
 class RadarTrackObjectsNodeTest : public RGLTest
 {};
 
@@ -158,6 +157,99 @@ rgl_radar_object_class_t getObjectClass(const RadarTrackObjectsNode::ObjectState
 		return RGL_RADAR_CLASS_HAZARD;
 	}
 	return RGL_RADAR_CLASS_UNKNOWN;
+}
+
+// UE5 basis (Z-up, forward=X, left=-Y): orientation and size must follow the configured axes.
+TEST_F(RadarTrackObjectsNodeTest, configure_axes_ue5_basis)
+{
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 5.0f, 500.0f, 0.01f));
+	const rgl_vec3f forward = {1.0f, 0.0f, 0.0f};
+	const rgl_vec3f left = {0.0f, -1.0f, 0.0f};
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects_configure_axes(trackObjectsNode, &forward, &left));
+
+	// Two frames of one cluster moving along +X (UE5 forward) at 10 m/s.
+	std::vector<rgl_field_t> pointFields =
+	    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+	constexpr size_t detectionsCount = 10;
+	constexpr uint64_t frameTimeNs = 100'000'000;
+	const Vec3f velocity = {10.0f, 0.0f, 0.0f};
+
+	for (int frame = 0; frame < 2; ++frame) {
+		TestPointCloud pointCloud(pointFields, detectionsCount);
+		const Vec3f center = Vec3f{10.0f, 0.0f, 0.0f} + velocity * (frame * 0.1f);
+		generateDetectionCluster(center, Vec3f{1.0f}, detectionsCount, 1, pointCloud);
+		// Override velocities so movement/orientation logic sees the +X motion.
+		pointCloud.setFieldValues<ABSOLUTE_VELOCITY_VEC3_F32>(
+		    std::vector<Field<ABSOLUTE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+		pointCloud.setFieldValues<RELATIVE_VELOCITY_VEC3_F32>(
+		    std::vector<Field<RELATIVE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+		const auto usePointsNode = pointCloud.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, frame * frameTimeNs));
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, trackObjectsNode));
+	}
+
+	const auto& states = Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getObjectStates();
+	ASSERT_EQ(states.size(), 1);
+	// orientation = atan2(dot(v, left), dot(v, forward)) = atan2(0, 10) = 0 for +X motion in UE5 basis.
+	EXPECT_NEAR(states.front().orientation.getLastSample(), 0.0f, 1e-3f);
+}
+
+// Invalid axes are rejected.
+TEST_F(RadarTrackObjectsNodeTest, configure_axes_validation)
+{
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 1.0f, 500.0f, 0.01f));
+	const rgl_vec3f zero = {0.0f, 0.0f, 0.0f};
+	const rgl_vec3f forward = {1.0f, 0.0f, 0.0f};
+	EXPECT_EQ(rgl_node_points_radar_track_objects_configure_axes(trackObjectsNode, &zero, &forward), RGL_INVALID_ARGUMENT);
+	EXPECT_EQ(rgl_node_points_radar_track_objects_configure_axes(trackObjectsNode, nullptr, &forward), RGL_INVALID_ARGUMENT);
+	// Non-orthogonal pair rejected.
+	EXPECT_EQ(rgl_node_points_radar_track_objects_configure_axes(trackObjectsNode, &forward, &forward), RGL_INVALID_ARGUMENT);
+}
+
+// Default axes (configure_axes NEVER called) must reproduce the legacy Unity-basis behavior
+// bit-for-bit: forward={0,0,1}, left={-1,0,0} => orientation = atan2(dot(v,left), dot(v,forward))
+// = atan2(-v.x, v.z). This guards the axis refactor (Step 3d) against changing default output.
+TEST_F(RadarTrackObjectsNodeTest, default_axes_bit_compatibility)
+{
+	// Build a fresh tracker, run 2 frames of one cluster moving at `velocity` WITHOUT calling
+	// configure_axes, and return the resulting object orientation.
+	auto orientationForVelocity = [&](const Vec3f& velocity) -> float {
+		rgl_node_t trackObjectsNode = nullptr;
+		EXPECT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 5.0f, 500.0f, 0.01f));
+		// NOTE: rgl_node_points_radar_track_objects_configure_axes is intentionally NOT called.
+
+		std::vector<rgl_field_t> pointFields =
+		    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+		constexpr size_t detectionsCount = 10;
+		constexpr uint64_t frameTimeNs = 100'000'000;
+
+		for (int frame = 0; frame < 2; ++frame) {
+			TestPointCloud pointCloud(pointFields, detectionsCount);
+			const Vec3f center = Vec3f{10.0f, 0.0f, 0.0f} + velocity * (frame * 0.1f);
+			generateDetectionCluster(center, Vec3f{1.0f}, detectionsCount, 1, pointCloud);
+			pointCloud.setFieldValues<ABSOLUTE_VELOCITY_VEC3_F32>(
+			    std::vector<Field<ABSOLUTE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+			pointCloud.setFieldValues<RELATIVE_VELOCITY_VEC3_F32>(
+			    std::vector<Field<RELATIVE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+			const auto usePointsNode = pointCloud.createUsePointsNode();
+			EXPECT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, trackObjectsNode));
+			EXPECT_RGL_SUCCESS(rgl_scene_set_time(nullptr, frame * frameTimeNs));
+			EXPECT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+			EXPECT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, trackObjectsNode));
+		}
+		const auto& states = Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getObjectStates();
+		EXPECT_EQ(states.size(), 1);
+		return states.front().orientation.getLastSample();
+	};
+
+	// Legacy forward is +Z: motion along +Z -> orientation = atan2(-0, 10) = 0.
+	EXPECT_NEAR(orientationForVelocity(Vec3f{0.0f, 0.0f, 10.0f}), 0.0f, 1e-3f);
+	// Motion along -X -> orientation = atan2(-(-10), 0) = atan2(10, 0) = +pi/2.
+	EXPECT_NEAR(orientationForVelocity(Vec3f{-10.0f, 0.0f, 0.0f}), static_cast<float>(M_PI) / 2.0f, 1e-3f);
 }
 
 TEST_F(RadarTrackObjectsNodeTest, objects_number_test)
