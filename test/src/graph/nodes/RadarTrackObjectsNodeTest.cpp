@@ -1,6 +1,8 @@
 #include <api/apiCommon.hpp>
 #include <helpers/testPointCloud.hpp>
 
+#include <bit>
+#include <cmath>
 #include <random>
 
 #if RGL_BUILD_ROS2_EXTENSION
@@ -250,6 +252,53 @@ TEST_F(RadarTrackObjectsNodeTest, default_axes_bit_compatibility)
 	EXPECT_NEAR(orientationForVelocity(Vec3f{0.0f, 0.0f, 10.0f}), 0.0f, 1e-3f);
 	// Motion along -X -> orientation = atan2(-(-10), 0) = atan2(10, 0) = +pi/2.
 	EXPECT_NEAR(orientationForVelocity(Vec3f{-10.0f, 0.0f, 0.0f}), static_cast<float>(M_PI) / 2.0f, 1e-3f);
+}
+
+// Regression for the component-select fix (FIX-A2): with DEFAULT axes (configure_axes NEVER called),
+// orientation must be computed by selecting a single velocity component - NOT via a full Vec3f dot
+// product. A dot product canonicalizes signed zero: leftAxis={-1,0,0} dotted with a velocity whose
+// x is +0.0f yields (-1*+0.0) + 0 + 0 = +0.0 (the -0.0 is lost to the +0.0 additions). With the
+// forward component negative this flips atan2 from -pi (correct/legacy) to +pi. The component-select
+// form keeps leftSign * v.x = -0.0, reproducing the legacy atan2(-v.x, v.z) bit-for-bit.
+TEST_F(RadarTrackObjectsNodeTest, default_axes_signed_zero_orientation)
+{
+	// velocity.x == +0.0f (so leftSign * x = -0.0f) and velocity.z < 0 (negative forward component).
+	const Vec3f velocity{+0.0f, 0.0f, -1.0f};
+
+	rgl_node_t trackObjectsNode = nullptr;
+	ASSERT_RGL_SUCCESS(rgl_node_points_radar_track_objects(&trackObjectsNode, 2.0f, 0.5f, 0.5f, 0.5f, 5.0f, 500.0f, 0.01f));
+	// NOTE: rgl_node_points_radar_track_objects_configure_axes is intentionally NOT called (defaults).
+
+	std::vector<rgl_field_t> pointFields =
+	    Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getRequiredFieldList();
+	constexpr size_t detectionsCount = 10;
+	constexpr uint64_t frameTimeNs = 100'000'000;
+
+	for (int frame = 0; frame < 2; ++frame) {
+		TestPointCloud pointCloud(pointFields, detectionsCount);
+		const Vec3f center = Vec3f{10.0f, 0.0f, 0.0f} + velocity * (frame * 0.1f);
+		generateDetectionCluster(center, Vec3f{1.0f}, detectionsCount, 1, pointCloud);
+		pointCloud.setFieldValues<ABSOLUTE_VELOCITY_VEC3_F32>(
+		    std::vector<Field<ABSOLUTE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+		pointCloud.setFieldValues<RELATIVE_VELOCITY_VEC3_F32>(
+		    std::vector<Field<RELATIVE_VELOCITY_VEC3_F32>::type>(detectionsCount, velocity));
+		const auto usePointsNode = pointCloud.createUsePointsNode();
+		ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(usePointsNode, trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_scene_set_time(nullptr, frame * frameTimeNs));
+		ASSERT_RGL_SUCCESS(rgl_graph_run(trackObjectsNode));
+		ASSERT_RGL_SUCCESS(rgl_graph_node_remove_child(usePointsNode, trackObjectsNode));
+	}
+
+	const auto& states = Node::validatePtr<RadarTrackObjectsNode>(trackObjectsNode)->getObjectStates();
+	ASSERT_EQ(states.size(), 1);
+	const float orientation = states.front().orientation.getLastSample();
+
+	// Legacy single-component selection: atan2(leftSign * v.x, forwardSign * v.z) = atan2(-0.0f, neg) = -pi.
+	// A dot product would have produced atan2(+0.0f, neg) = +pi. Prove the sign of zero survived: the
+	// result must be -pi bit-for-bit, and in particular strictly negative (would be +pi under a dot product).
+	const float legacyExpected = std::atan2(-0.0f, -1.0f); // == -pi (float)
+	EXPECT_LT(orientation, 0.0f);
+	EXPECT_EQ(std::bit_cast<uint32_t>(orientation), std::bit_cast<uint32_t>(legacyExpected));
 }
 
 TEST_F(RadarTrackObjectsNodeTest, objects_number_test)

@@ -799,10 +799,15 @@ struct RadarTrackObjectsNode : IPointsNodeSingleInput
 
 	void setObjectClasses(const int32_t* entityIds, const rgl_radar_object_class_t* objectClasses, int32_t count);
 
-	void setAxes(const Vec3f& forwardAxis, const Vec3f& leftAxis)
+	void setAxes(const Vec3f& forward, const Vec3f& left)
 	{
-		this->forwardAxis = forwardAxis;
-		this->leftAxis = leftAxis;
+		// configure_axes guarantees each axis is an axis-aligned unit vector (exactly one non-zero
+		// component, value +-1). Resolve to a (component index, sign) pair and select that single
+		// component in the math. This avoids the signed-zero canonicalization and Inf*0 / NaN*0
+		// cross-component poisoning that a full Vec3f dot product would introduce, so the default
+		// axes reproduce the legacy single-component behavior bit-for-bit.
+		resolveAxis(forward, forwardComponent, forwardSign);
+		resolveAxis(left, leftComponent, leftSign);
 	}
 
 	void enqueueExecImpl() override;
@@ -820,6 +825,19 @@ struct RadarTrackObjectsNode : IPointsNodeSingleInput
 	const std::list<ObjectState>& getObjectStates() const { return objectStates; }
 
 private:
+	static void resolveAxis(const Vec3f& axis, int& component, float& sign)
+	{
+		// Find the single non-zero component (guaranteed by configure_axes validation) and store its
+		// index together with a canonical +-1 sign, so the projected magnitude stays exact.
+		for (int i = 0; i < 3; ++i) {
+			if (axis[i] != 0.0f) {
+				component = i;
+				sign = axis[i] > 0.0f ? 1.0f : -1.0f;
+				return;
+			}
+		}
+	}
+
 	Vec3f predictObjectPosition(const ObjectState& objectState, double deltaTimeMs) const;
 	void parseEntityIdToClassProbability(Field<ENTITY_ID_I32>::type entityId, ClassificationProbabilities& probabilities);
 	const ObjectState& createObjectState(const ObjectBounds& objectBounds, double currentTimeMs);
@@ -848,8 +866,12 @@ private:
 	                                   // In other words, how long object state can be predicted until it will be declared lost.
 	float movementSensitivity = 0.01f; // Max velocity for an object to be qualified as MovementStatus::Stationary.
 
-	Vec3f forwardAxis{0.0f, 0.0f, 1.0f}; // Default preserves legacy Unity-basis behavior.
-	Vec3f leftAxis{-1.0f, 0.0f, 0.0f};
+	// World-frame axes resolved to (component index, sign) pairs. Defaults preserve the legacy
+	// Unity-basis behavior: forward = {0, 0, 1} (component 2, +1), left = {-1, 0, 0} (component 0, -1).
+	int forwardComponent{2};
+	float forwardSign{1.0f};
+	int leftComponent{0};
+	float leftSign{-1.0f};
 
 	Mat3x4f lookAtSensorFrameTransform{Mat3x4f::identity()};
 	decltype(Time::zero().asMilliseconds()) currentTime{Time::zero().asMilliseconds()};

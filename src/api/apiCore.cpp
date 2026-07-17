@@ -1403,6 +1403,12 @@ RGL_API rgl_status_t rgl_node_points_radar_track_objects_configure_axes(rgl_node
 		CHECK_ARG(isAxisAligned(forward));
 		CHECK_ARG(isAxisAligned(left));
 		RadarTrackObjectsNode::Ptr trackObjectsNode = Node::validatePtr<RadarTrackObjectsNode>(node);
+		// Changing node parameters while a graph run is in flight would race with the graph thread
+		// reading the axes in RadarTrackObjectsNode. Ensure the node is idle first (mirrors the
+		// synchronization performed by createOrUpdateNode in apiCommon.hpp).
+		if (trackObjectsNode->hasGraphRunCtx()) {
+			trackObjectsNode->getGraphRunCtx()->synchronize();
+		}
 		trackObjectsNode->setAxes(forward, left);
 	});
 	TAPE_HOOK(node, forward_axis, left_axis);

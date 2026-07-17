@@ -1092,6 +1092,9 @@ RGL_API rgl_status_t rgl_node_points_radar_track_objects(rgl_node_t* node, float
  * matching engines with Y-up world (e.g. Unity). For Unreal Engine 5 (Z-up, X-forward,
  * left-handed) pass forward = {1, 0, 0}, left = {0, -1, 0}.
  * Both vectors must be non-zero, mutually orthogonal, axis-aligned unit vectors.
+ * Must be called before the first graph run (before any tracks exist). Reconfiguring the axes
+ * after tracking has begun mixes coordinate bases in the accumulated orientation-rate, length and
+ * width history of existing tracks, and the resulting state is undefined.
  * @param node RadarTrackObjectsNode to modify.
  * @param forward_axis World-frame forward direction (unit, axis-aligned).
  * @param left_axis World-frame left direction (unit, axis-aligned).

@@ -299,8 +299,8 @@ const RadarTrackObjectsNode::ObjectState& RadarTrackObjectsNode::createObjectSta
 	// At this moment I just assume that object length is alongside forward axis, and its width is alongside left axis. Note also that
 	// length and width does not have to be correlated to object orientation.
 	const Vec3f aabbExtent = objectBounds.aabb.maxCorner() - objectBounds.aabb.minCorner();
-	objectState.length.addSample(std::abs(aabbExtent.dot(forwardAxis)));
-	objectState.width.addSample(std::abs(aabbExtent.dot(leftAxis)));
+	objectState.length.addSample(std::abs(forwardSign * aabbExtent[forwardComponent]));
+	objectState.width.addSample(std::abs(leftSign * aabbExtent[leftComponent]));
 
 	objectState.positionSensorFrame = lookAtSensorFrameTransform * objectState.position.getLastSample();
 	return objectState;
@@ -338,7 +338,7 @@ void RadarTrackObjectsNode::updateObjectState(ObjectState& objectState, const Ve
 	// the second frame. For this reason, the third frame is the first one when I am able to calculate orientation rate. Additionally,
 	// if object does not move, keep its previous orientation.
 	const auto orientation = objectState.movementStatus == MovementStatus::Moved ?
-	                             atan2(absVelocity.dot(leftAxis), absVelocity.dot(forwardAxis)) :
+	                             atan2(leftSign * absVelocity[leftComponent], forwardSign * absVelocity[forwardComponent]) :
 	                             objectState.orientation.getLastSample();
 	if (objectState.orientation.getSamplesCount() > 0) {
 		objectState.orientationRate.addSample(orientation - objectState.orientation.getLastSample());
@@ -347,8 +347,8 @@ void RadarTrackObjectsNode::updateObjectState(ObjectState& objectState, const Ve
 
 	if (objectStatus == ObjectStatus::Measured) {
 		const Vec3f aabbExtent = updatedAabb.maxCorner() - updatedAabb.minCorner();
-		objectState.length.addSample(std::abs(aabbExtent.dot(forwardAxis)));
-		objectState.width.addSample(std::abs(aabbExtent.dot(leftAxis)));
+		objectState.length.addSample(std::abs(forwardSign * aabbExtent[forwardComponent]));
+		objectState.width.addSample(std::abs(leftSign * aabbExtent[leftComponent]));
 	} else {
 		objectState.length.addSample(objectState.length.getLastSample());
 		objectState.width.addSample(objectState.width.getLastSample());
