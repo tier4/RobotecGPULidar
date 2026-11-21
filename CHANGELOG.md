@@ -1,5 +1,18 @@
 # Change Log
 
+## [Unreleased]
+
+### Added
+
+- Added API call returning how many faces of ignored entities one ray sample can pass:
+  - `rgl_get_ignored_faces_limit`
+
+### Fixed
+
+- Lidar visibility: a ray sample can pass up to 256 faces of entities ignored by its sensor (previously three); beyond that the sample is a non-hit
+  - The ray continues behind an ignored face in a loop of the ray generation program instead of a nested trace from the closest-hit program
+  - Previously a ray crossing more than three ignored faces exceeded the pipeline's maximum trace depth (undefined behaviour, e.g. `cudaErrorIllegalAddress`)
+
 ## [0.21.0] 16 March 2026
 
 ### Added

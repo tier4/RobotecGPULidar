@@ -29,6 +29,14 @@ TEST_F(GeneralCallsTest, rgl_get_version_info)
 	EXPECT_EQ(patch, RGL_VERSION_PATCH);
 }
 
+TEST_F(GeneralCallsTest, rgl_get_ignored_faces_limit)
+{
+	int32_t limit = 0;
+	EXPECT_RGL_INVALID_ARGUMENT(rgl_get_ignored_faces_limit(nullptr), "out_limit != nullptr");
+	ASSERT_RGL_SUCCESS(rgl_get_ignored_faces_limit(&limit));
+	EXPECT_EQ(limit, 256);
+}
+
 TEST_F(GeneralCallsTest, rgl_configure_logging)
 {
 	// Setup logging

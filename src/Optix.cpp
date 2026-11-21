@@ -195,14 +195,14 @@ void Optix::initializeStaticOptixStructures()
 	OptixPipelineCompileOptions pipelineCompileOptions = {
 	    .usesMotionBlur = false,
 	    .traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_ANY,
-	    .numPayloadValues = 3,   // Ray origin: X, Y, Z
+	    .numPayloadValues = 5,   // Beam sample index, continue flag, continuation ray origin: X, Y, Z
 	    .numAttributeValues = 2, // Triangle barycentrics: X, Y
 	    .exceptionFlags = OPTIX_EXCEPTION_FLAG_NONE,
 	    .pipelineLaunchParamsVariableName = "ctx",
 	};
 
 	OptixPipelineLinkOptions pipelineLinkOptions = {
-	    .maxTraceDepth = 4, // it is required to handle recasting rays safely in entity skip feature
+	    .maxTraceDepth = 1, // Only the ray generation program traces; skipped entities are handled in its loop
 #ifdef NDEBUG
 	    .debugLevel = OPTIX_COMPILE_DEBUG_LEVEL_NONE,
 #else
@@ -245,7 +245,10 @@ void Optix::initializeStaticOptixStructures()
 	                                sizeof(programGroups) / sizeof(programGroups[0]), nullptr, nullptr, &pipeline));
 
 	const unsigned traversableGraphDepth =
-	    31; // 31 is the maximum depth for new gen GPUs. Should not affect performance in a major way. Allows for multiple levels of recursion in closesthit.
+	    31; // 31 is the maximum depth for new gen GPUs. Should not affect performance in a major way.
+	// No direct or continuation callables are used and maxTraceDepth is 1 (the ray generation program is the only
+	// caller of optixTrace), so the continuation stack holds one level of closest-hit or miss on top of ray generation.
+	// The fixed sizes below are the ones that previously served four nested trace levels; they are not tuned.
 	CHECK_OPTIX(optixPipelineSetStackSize(pipeline,
 	                                      2 * 1024, // directCallableStackSizeFromTraversal
 	                                      2 * 1024, // directCallableStackSizeFromState

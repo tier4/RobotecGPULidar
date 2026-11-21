@@ -544,6 +544,13 @@ RGL_API rgl_status_t rgl_get_version_info(int32_t* out_major, int32_t* out_minor
 RGL_API rgl_status_t rgl_get_extension_info(rgl_extension_t extension, int32_t* out_available);
 
 /**
+ * Returns how many faces of entities ignored by a sensor (see rgl_entity_set_ignored_by_sensor)
+ * a single ray sample can pass. A sample that would need to pass more such faces is reported as a non-hit.
+ * @param out_limit Address to store the limit.
+ */
+RGL_API rgl_status_t rgl_get_ignored_faces_limit(int32_t* out_limit);
+
+/**
  * Optionally (re)configures internal logging. This feature may be useful for debugging / issue reporting.
  * By default (i.e. not calling `rgl_configure_logging`) is equivalent to the following call:
  * `rgl_configure_logging(RGL_LOG_LEVEL_INFO, nullptr, true)`
@@ -679,6 +686,7 @@ RGL_API rgl_status_t rgl_entity_set_id(rgl_entity_t entity, int32_t id);
  * Sets the sensor id that will ignore this Entity in raytracing.
  * By default, the Entity will be visible to all sensors.
  * To restore the default behavior, set RGL_SENSOR_ID_NONE as the sensor_id.
+ * A ray sample passes at most rgl_get_ignored_faces_limit() faces of ignored entities; beyond that it is a non-hit.
  * @param entity Handle to the Entity instance.
  * @param sensor_id ID of the sensor that will ignore this Entity.
  */

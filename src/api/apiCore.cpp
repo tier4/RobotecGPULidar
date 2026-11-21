@@ -26,6 +26,7 @@
 
 #include <graph/NodesCore.hpp>
 #include <graph/GraphRunCtx.hpp>
+#include <gpu/IgnoredFaces.hpp>
 #include <NvtxWrappers.hpp>
 
 extern "C" {
@@ -76,6 +77,26 @@ void TapeCore::tape_get_version_info(const YAML::Node& yamlNode, PlaybackState& 
 	}
 	if (out_patch != yamlNode[2].as<int32_t>()) {
 		RGL_WARN("tape_get_version_info: out_patch mismatch");
+	}
+}
+
+RGL_API rgl_status_t rgl_get_ignored_faces_limit(int32_t* out_limit)
+{
+	auto status = rglSafeCall([&]() {
+		RGL_API_LOG("rgl_get_ignored_faces_limit(out_limit={})", (void*) out_limit);
+		CHECK_ARG(out_limit != nullptr);
+		*out_limit = MAX_IGNORED_FACES_PER_SAMPLE;
+	});
+	TAPE_HOOK(out_limit);
+	return status;
+}
+
+void TapeCore::tape_get_ignored_faces_limit(const YAML::Node& yamlNode, PlaybackState& state)
+{
+	int32_t out_limit;
+	rgl_get_ignored_faces_limit(&out_limit);
+	if (out_limit != yamlNode[0].as<int32_t>()) {
+		RGL_WARN("tape_get_ignored_faces_limit: out_limit mismatch");
 	}
 }
 

@@ -21,6 +21,7 @@ class TapeCore
 {
 	static void tape_get_version_info(const YAML::Node& yamlNode, PlaybackState& state);
 	static void tape_get_extension_info(const YAML::Node& yamlNode, PlaybackState& state);
+	static void tape_get_ignored_faces_limit(const YAML::Node& yamlNode, PlaybackState& state);
 	static void tape_configure_logging(const YAML::Node& yamlNode, PlaybackState& state);
 	static void tape_cleanup(const YAML::Node& yamlNode, PlaybackState& state);
 	static void tape_mesh_create(const YAML::Node& yamlNode, PlaybackState& state);
@@ -84,6 +85,7 @@ class TapeCore
 		    TAPE_CALL_MAPPING("rgl_get_version_info", TapeCore::tape_get_version_info),
 		    TAPE_CALL_MAPPING("rgl_get_version_info", TapeCore::tape_get_version_info),
 		    TAPE_CALL_MAPPING("rgl_get_extension_info", TapeCore::tape_get_extension_info),
+		    TAPE_CALL_MAPPING("rgl_get_ignored_faces_limit", TapeCore::tape_get_ignored_faces_limit),
 		    TAPE_CALL_MAPPING("rgl_configure_logging", TapeCore::tape_configure_logging),
 		    TAPE_CALL_MAPPING("rgl_cleanup", TapeCore::tape_cleanup),
 		    TAPE_CALL_MAPPING("rgl_mesh_create", TapeCore::tape_mesh_create),

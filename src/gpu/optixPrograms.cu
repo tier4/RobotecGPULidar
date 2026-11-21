@@ -22,6 +22,7 @@
 #include <cassert>
 
 #include <gpu/RaytraceRequestContext.hpp>
+#include <gpu/IgnoredFaces.hpp>
 #include <gpu/ShaderBindingTableTypes.h>
 
 #include <rgl/api/core.h>
@@ -133,7 +134,7 @@ extern "C" __global__ void __closesthit__()
 	const float minRange = ctx.rayRangesCount == 1 ? ctx.rayRanges[0].x() : ctx.rayRanges[optixGetLaunchIndex().x].x();
 	const float maxRange = ctx.rayRangesCount == 1 ? ctx.rayRanges[0].y() : ctx.rayRanges[optixGetLaunchIndex().x].y();
 
-	// If the hit entity is the sensor, we need to trace the ray further.
+	// If the hit entity is ignored by this sensor, the ray continues behind it.
 	if (ignoredBySensorId == sensorId) {
 		constexpr auto iterationOffset = 1e-3f;
 		const Vec3f dir = optixGetWorldRayDirection();
@@ -146,9 +147,13 @@ extern "C" __global__ void __closesthit__()
 			return;
 		}
 
-		// Re-trace a new ray behind the ignored entity
-		optixTrace(ctx.scene, hitWorldRaytraced + iterationOffset * dir, dir, 0, maxRangeUpdated, 0.0f,
-		           OptixVisibilityMask(255), OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, beamSampleRayIdx);
+		// Do not trace from here: nested traces are limited by the pipeline's maxTraceDepth.
+		// Hand the origin of the continuation ray back to shootSamplingRay(), which traces it in a loop.
+		const Vec3f continuationOrigin = hitWorldRaytraced + iterationOffset * dir;
+		optixSetPayload_1(1u);
+		optixSetPayload_2(__float_as_uint(continuationOrigin.x()));
+		optixSetPayload_3(__float_as_uint(continuationOrigin.y()));
+		optixSetPayload_4(__float_as_uint(continuationOrigin.z()));
 		return;
 	}
 
@@ -245,9 +250,30 @@ extern "C" __global__ void __anyhit__() {}
 __device__ void shootSamplingRay(const Mat3x4f& ray, float maxRange, unsigned int beamSampleRayIdx)
 {
 	Vec3f origin = ray * Vec3f{0, 0, 0};
-	Vec3f dir = ray * Vec3f{0, 0, 1} - origin;
+	const Vec3f dir = ray * Vec3f{0, 0, 1} - origin;
 	const unsigned int flags = OPTIX_RAY_FLAG_DISABLE_ANYHIT; // TODO: try adding OPTIX_RAY_FLAG_CULL_BACK_FACING_TRIANGLES
-	optixTrace(ctx.scene, origin, dir, 0.0f, maxRange, 0.0f, OptixVisibilityMask(255), flags, 0, 1, 0, beamSampleRayIdx);
+	const int beamIdx = static_cast<int>(optixGetLaunchIndex().x);
+	const unsigned int mrSampleIdx = beamIdx * MULTI_RETURN_BEAM_SAMPLES + beamSampleRayIdx;
+
+	// Faces of entities ignored by this sensor are skipped by tracing again from just behind them (see __closesthit__).
+	// The loop keeps the trace depth at one however many such faces the ray crosses; the cap only stops pathological
+	// geometry from looping for too long, and such a sample is reported as a non-hit.
+	float tMax = maxRange;
+	for (int skippedFaces = 0; skippedFaces <= MAX_IGNORED_FACES_PER_SAMPLE; ++skippedFaces) {
+		unsigned int sampleIdx = beamSampleRayIdx;
+		unsigned int continueTrace = 0u;
+		unsigned int nextOriginX = 0u;
+		unsigned int nextOriginY = 0u;
+		unsigned int nextOriginZ = 0u;
+		optixTrace(ctx.scene, origin, dir, 0.0f, tMax, 0.0f, OptixVisibilityMask(255), flags, 0, 1, 0, sampleIdx,
+		           continueTrace, nextOriginX, nextOriginY, nextOriginZ);
+		if (continueTrace == 0u) {
+			return;
+		}
+		origin = Vec3f{__uint_as_float(nextOriginX), __uint_as_float(nextOriginY), __uint_as_float(nextOriginZ)};
+		tMax = maxRange - ctx.mrSamples.distance[mrSampleIdx];
+	}
+	saveSampleAsNonHit(mrSampleIdx, ctx.farNonHitDistance);
 }
 
 __device__ Mat3x4f makeBeamSampleRayTransform(float hHalfDivergenceRad, float vHalfDivergenceRad, unsigned int layerIdx,
