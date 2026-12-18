@@ -324,3 +324,32 @@ TEST_F(RaytraceNodeTest, config_default_intensity_should_correctly_change_output
 	ASSERT_RGL_SUCCESS(rgl_graph_run(raysNode));
 	validateOutput();
 }
+
+TEST_F(RaytraceNodeTest, direct_intensity_is_opt_in_and_reversible)
+{
+	spawnCubeOnScene(Mat3x4f::TRS({0, 0, 0}), std::nullopt, 100);
+	rgl_mat3x4f rays[] = {Mat3x4f::rotationDeg(0, 30, 0).toRGL(), Mat3x4f::TRS({3 * CUBE_HALF_EDGE, 0, 0}).toRGL()};
+	rgl_node_t source = nullptr;
+	rgl_node_t output = nullptr;
+	std::vector<rgl_field_t> fields{INTENSITY_F32};
+	ASSERT_RGL_SUCCESS(rgl_node_rays_from_mat3x4f(&source, rays, 2));
+	ASSERT_RGL_SUCCESS(rgl_node_raytrace(&raytraceNode, nullptr));
+	ASSERT_RGL_SUCCESS(rgl_node_points_yield(&output, fields.data(), fields.size()));
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(source, raytraceNode));
+	ASSERT_RGL_SUCCESS(rgl_graph_node_add_child(raytraceNode, output));
+
+	auto check = [&](float expected) {
+		ASSERT_RGL_SUCCESS(rgl_graph_run(source));
+		auto cloud = TestPointCloud::createFromNode(output, fields);
+		auto values = cloud.getFieldValues<INTENSITY_F32>();
+		ASSERT_EQ(values.size(), 2u);
+		EXPECT_NEAR(values[0], expected, 1e-4f);
+		EXPECT_EQ(values[1], 0.0f);
+	};
+	const float weighted = 50.0f * std::sqrt(3.0f);
+	check(weighted);
+	ASSERT_RGL_SUCCESS(rgl_node_raytrace_configure_direct_intensity(raytraceNode, true));
+	check(100.0f);
+	ASSERT_RGL_SUCCESS(rgl_node_raytrace_configure_direct_intensity(raytraceNode, false));
+	check(weighted);
+}

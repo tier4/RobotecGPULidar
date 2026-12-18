@@ -30,6 +30,7 @@ struct RaytraceRequestContext
 	float farNonHitDistance;
 
 	float defaultIntensity;
+	bool directIntensity;
 	float reflectivityAlpha;
 
 	const Mat3x4f* raysWorld;

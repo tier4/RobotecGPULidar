@@ -187,7 +187,9 @@ extern "C" __global__ void __closesthit__()
 
 		intensity = tex2D<TextureTexelFormat>(entityData.texture, uv[0], uv[1]);
 	}
-	intensity *= cosIncidentAngle;
+	if (!ctx.directIntensity) {
+		intensity *= cosIncidentAngle;
+	}
 
 	Vec3f absPointVelocity{NAN};
 	Vec3f relPointVelocity{NAN};

@@ -921,6 +921,14 @@ RGL_API rgl_status_t rgl_node_raytrace_configure_beam_divergence(rgl_node_t node
 RGL_API rgl_status_t rgl_node_raytrace_configure_default_intensity(rgl_node_t node, float default_intensity);
 
 /**
+ * Use texture or fallback intensity directly on hits, skipping the incidence cosine.
+ * Disabled by default. Does not change the reported incident angle.
+ * @param node Raytrace node to configure.
+ * @param enable Set false to restore cosine weighting.
+ */
+RGL_API rgl_status_t rgl_node_raytrace_configure_direct_intensity(rgl_node_t node, bool enable);
+
+/**
  * Modifies RaytraceNode to set reflectivity alpha.
  * Reflectivity alpha is used to calculate reflectivity of the hit point. This value is constant for every hit point.
  * Default reflectivity alpha is set to 0.1f.
