@@ -1103,6 +1103,26 @@ void TapeCore::tape_node_raytrace_configure_default_intensity(const YAML::Node& 
 	rgl_node_raytrace_configure_default_intensity(node, yamlNode[1].as<float>());
 }
 
+RGL_API rgl_status_t rgl_node_raytrace_configure_direct_intensity(rgl_node_t node, bool enable)
+{
+	auto status = rglSafeCall([&]() {
+		RGL_API_LOG("rgl_node_raytrace_configure_direct_intensity(node={}, enable={})", repr(node),
+		            enable);
+		CHECK_ARG(node != nullptr);
+		RaytraceNode::Ptr raytraceNode = Node::validatePtr<RaytraceNode>(node);
+		raytraceNode->setDirectIntensity(enable);
+	});
+	TAPE_HOOK(node, enable);
+	return status;
+}
+
+void TapeCore::tape_node_raytrace_configure_direct_intensity(const YAML::Node& yamlNode, PlaybackState& state)
+{
+	auto nodeId = yamlNode[0].as<TapeAPIObjectID>();
+	rgl_node_t node = state.nodes.at(nodeId);
+	rgl_node_raytrace_configure_direct_intensity(node, yamlNode[1].as<bool>());
+}
+
 RGL_API rgl_status_t rgl_node_raytrace_configure_reflectivity_alpha(rgl_node_t node, float reflectivity_alpha)
 {
 	auto status = rglSafeCall([&]() {

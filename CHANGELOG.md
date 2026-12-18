@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Added `rgl_node_raytrace_configure_direct_intensity` to bypass cosine weighting per raytrace node.
+
 ## [0.21.0] 16 March 2026
 
 ### Added
